@@ -1777,16 +1777,49 @@ let collectionRefreshTimer = null;
 const collectionFields = [
   ["displayName","姓名","text"],["englishName","英文姓名","text"],["companyName","公司","text"],["jobTitle","職稱","text"],
   ["department","部門","text"],["mobile","手機","tel"],["companyPhone","公司電話","tel"],["email","Email","email"],
-  ["websiteUrl","網站","url"],["lineUrl","LINE 連結","url"],["address","地址","text"],["serviceDescription","服務說明","textarea"],["note","私人備註","textarea"],
+  ["websiteUrl","網站","text"],["lineUrl","LINE 連結","url"],["address","地址","text"],["serviceDescription","服務說明","textarea"],["note","私人備註","textarea"],
 ];
 const collectionWideFields = new Set(["companyName","mobile","companyPhone","email","websiteUrl","lineUrl","address"]);
 function collectionForm(card = {}, prefix = "contact") {
   return `<div class="contact-card-form">${collectionFields.map(([key,label,type])=>{
     const full=type==="textarea" || collectionWideFields.has(key);
-    return `<label class="${full ? "full" : ""}">${label}${type === "textarea" ? `<textarea id="${prefix}-${key}" rows="4">${esc(card[key])}</textarea>` : `<input id="${prefix}-${key}" type="${type}" value="${esc(card[key])}">`}</label>`;
+    const extras=key==="websiteUrl" ? ' inputmode="url" autocomplete="url" placeholder="https://"' : "";
+    return `<label class="${full ? "full" : ""}">${label}${type === "textarea" ? `<textarea id="${prefix}-${key}" rows="4">${esc(card[key])}</textarea>` : `<input id="${prefix}-${key}" type="${type}" value="${esc(card[key])}"${extras}>`}</label>`;
   }).join("")}</div>`;
 }
-function readCollectionForm(prefix = "contact") { return Object.fromEntries(collectionFields.map(([key])=>[key,$(`#${prefix}-${key}`)?.value || ""])); }
+function normalizeCollectionWebsiteValue(value){
+  const raw=String(value || "").trim();
+  return !raw || /^https?:\/\//i.test(raw) ? raw : `https://${raw.replace(/^\/+/, "")}`;
+}
+function bindCollectionWebsiteNormalizer(prefix="contact"){
+  const input=$(`#${prefix}-websiteUrl`);if(!input)return;
+  const normalize=()=>{input.value=normalizeCollectionWebsiteValue(input.value)};
+  input.addEventListener("blur",normalize);input.addEventListener("change",normalize);
+}
+function readCollectionForm(prefix = "contact") {
+  const values=Object.fromEntries(collectionFields.map(([key])=>[key,$(`#${prefix}-${key}`)?.value || ""]));
+  values.websiteUrl=normalizeCollectionWebsiteValue(values.websiteUrl);
+  const website=$(`#${prefix}-websiteUrl`);if(website)website.value=values.websiteUrl;
+  return values;
+}
+const collectionCrmProfileFields=[
+  ["family","F・家庭 Family","例如：家庭成員、關係、關心的家庭議題"],
+  ["occupation","O・事業 Occupation","例如：工作現況、職涯目標、工作上的困擾"],
+  ["recreation","R・休閒 Recreation","例如：興趣、假日活動、喜歡的社交方式"],
+  ["money","M・收入／財務 Money","例如：收入期待、理財觀念、想改善的財務目標"],
+  ["health","H・健康 Health","例如：本人主動分享的生活習慣與健康需求"],
+  ["dream","D・夢想 Dream","例如：未來想完成的生活、家庭或事業目標"],
+];
+function collectionCrmProfileForm(card={}) {
+  const profile=card.crmProfile || {};
+  return `<fieldset class="collection-crm-profile"><legend>業務暖身線索</legend><p>互動中逐步補充；只供你的私人 CRM 與 AI 分析使用，不會顯示在對外分享名片。</p><div class="collection-crm-basics"><label>生日<input id="contact-crm-birthday" type="date" value="${esc(profile.birthday || "")}" max="${new Date().toISOString().slice(0,10)}"></label><label>性別<select id="contact-crm-gender"><option value="">尚未取得</option><option value="female" ${profile.gender==="female"?"selected":""}>女性</option><option value="male" ${profile.gender==="male"?"selected":""}>男性</option><option value="other" ${profile.gender==="other"?"selected":""}>其他</option></select></label></div><div class="collection-formhd">${collectionCrmProfileFields.map(([key,label,placeholder])=>`<label><b>${label}</b><textarea id="contact-crm-${key}" rows="3" maxlength="800" placeholder="${placeholder}">${esc(profile[key] || "")}</textarea></label>`).join("")}</div><small>請只記錄對方主動提供、且你有正當業務用途的資訊；AI 不會自行補造未填內容。</small></fieldset>`;
+}
+function collectionEditSection(title,summary,content,open=false){
+  return `<details class="collection-edit-section" ${open ? "open" : ""}><summary><span><b>${title}</b><small>${summary}</small></span><i aria-hidden="true">⌄</i></summary><div class="collection-edit-section-body">${content}</div></details>`;
+}
+function readCollectionCrmProfile(){
+  return {birthday:$("#contact-crm-birthday")?.value || "",gender:$("#contact-crm-gender")?.value || "",...Object.fromEntries(collectionCrmProfileFields.map(([key])=>[key,$(`#contact-crm-${key}`)?.value || ""]))};
+}
 function collectionIndustryForm(card = {}) {
   const selectedPrimary=card.industry?.primary || "待分類";
   const selectedSecondary=new Set(card.industry?.secondary || []);
@@ -1879,7 +1912,7 @@ async function showContactEditor(card) {
   const tabs = `<div class="business-card-tabs"><button data-collection-card-tab="contact" class="${view === "contact" ? "active" : ""}">聯絡資料</button><button data-collection-card-tab="edit" class="${view === "edit" ? "active" : ""}">編輯內容</button><button data-collection-card-tab="insights" class="${view === "insights" ? "active" : ""}">五大標籤</button></div>`;
   let panel = "";
   if (view === "contact") panel = `<div class="business-card-contact">${cardContactRows(card)}<div class="business-card-contact-actions">${cardActionItems(card).map((item) => `<a href="${esc(item.value)}" ${["url","line","map"].includes(item.type) ? 'target="_blank" rel="noopener"' : ""}>${esc(item.label)}</a>`).join("")}</div></div>`;
-  if (view === "edit") panel = `<form id="collectionCardForm" class="business-card-form">${collectionIndustryForm(card)}${collectionForm(card,"contact")}<button class="btn full" type="submit">儲存聯絡資料</button><button class="btn danger full" type="button" id="deleteContact">刪除名片</button></form>`;
+  if (view === "edit") panel = `<form id="collectionCardForm" class="business-card-form"><div class="collection-edit-sections full">${collectionEditSection("行業分類","主行業與次行業",collectionIndustryForm(card))}${collectionEditSection("聯絡資料","姓名、公司、電話與地址",collectionForm(card,"contact"))}${collectionEditSection("業務暖身線索","生日、性別與 FORMHD",collectionCrmProfileForm(card))}</div><p class="collection-verification-note full">人工修改內容會直接儲存；相關欄位變更後，系統會在背景重新建立五大標籤與配對資料。</p><button class="btn full" type="submit">儲存修改</button><button class="btn danger full" type="button" id="deleteContact">刪除名片</button></form>`;
   if (view === "digital") panel = lineSourceEcardEditor(card, selected, { collection:true });
   if (view === "insights") {
     const viewed = cardWithVersion(card, selected.id);
@@ -1894,7 +1927,8 @@ async function showContactEditor(card) {
   document.querySelectorAll("[data-collection-card-tab]").forEach((button) => button.onclick = () => { state.collectionCardView=button.dataset.collectionCardTab; showContactEditor(card); });
   if (view === "edit") {
     bindCollectionIndustryEditor();
-    $("#collectionCardForm").onsubmit=async(event)=>{event.preventDefault();const button=event.submitter;try{const updated=await withActionFeedback(button,()=>api(`/v1/card-collection/${encodeURIComponent(card.id)}`,{method:"PATCH",body:JSON.stringify({ ...readCollectionForm(), industry:readCollectionIndustry(), selectedVersion:card.selectedVersion, versions:card.versions, chatAltText:card.chatAltText })}),{busy:"儲存中…",success:"已儲存"});Object.assign(card,updated.card);state.collectionCardView="contact";showContactEditor(card);}catch(error){alert(error.message)}};
+    bindCollectionWebsiteNormalizer("contact");
+    $("#collectionCardForm").onsubmit=async(event)=>{event.preventDefault();const button=event.submitter;try{const updated=await withActionFeedback(button,()=>api(`/v1/card-collection/${encodeURIComponent(card.id)}`,{method:"PATCH",body:JSON.stringify({ ...readCollectionForm(), crmProfile:readCollectionCrmProfile(), industry:readCollectionIndustry(), selectedVersion:card.selectedVersion, versions:card.versions, chatAltText:card.chatAltText })}),{busy:"儲存中…",success:"已儲存，AI 將在背景更新"});Object.assign(card,updated.card);state.collectionCardView="contact";showContactEditor(card);}catch(error){alert(error.message)}};
     $("#deleteContact").onclick=async()=>{if(!confirm(`確定刪除「${card.displayName}」？圖片也會一併刪除並釋放空間。`))return;try{await api(`/v1/card-collection/${encodeURIComponent(card.id)}`,{method:"DELETE"});state.collectionCardView="";cardCollection();}catch(error){alert(error.message)}};
     return;
   }
