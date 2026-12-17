@@ -1,3 +1,5 @@
+import { fetchJsonWithTimeout, withTimeout } from "./request-utils.js";
+
 const OFFICIAL_PAGES = {
   home: "https://www.k-link.com.tw/",
   about: "https://www.k-link.com.tw/about-us%E8%B5%B0%E9%80%B2%E5%BA%B7%E7%AB%8B",
@@ -137,7 +139,12 @@ async function initLiffOnce() {
   if (!state.config?.liffId) throw new Error("尚未設定 LIFF_ID");
   if (!window.liff) throw new Error("LINE LIFF 尚未載入，請從 LINE 重新開啟會員中心");
   if (!liffInitPromise) {
-    liffInitPromise = liff.init({ liffId: state.config.liffId }).catch((error) => {
+    liffInitPromise = withTimeout(
+      () => liff.init({ liffId: state.config.liffId }),
+      8000,
+      "LINE 初始化逾時，請關閉此頁後從 LINE 重新開啟。",
+      "liff_init",
+    ).catch((error) => {
       liffInitPromise = null;
       throw error;
     });
@@ -161,11 +168,15 @@ const api = async (path, options = {}) => {
     ...(options.headers || {}),
   };
   if (!(options.body instanceof FormData)) headers["content-type"] = "application/json";
-  const r = await fetch(path, {
-    ...options,
+  const { timeoutMs = 15000, timeoutMessage, ...fetchOptions } = options;
+  const { response: r, data: j } = await fetchJsonWithTimeout(fetch, path, {
+    ...fetchOptions,
     headers,
+  }, {
+    timeoutMs,
+    timeoutMessage: timeoutMessage || "服務連線逾時，尚未完成操作，請重新嘗試。",
+    operation: path,
   });
-  const j = await r.json();
   if (!r.ok) throw new Error(j.error || "操作失敗");
   return j;
 };
@@ -244,9 +255,16 @@ async function login() {
   const status = $("#loginStatus");
   if (status) status.textContent = "LINE 身份已確認，正在建立會員資料…";
   const idToken = liff.getIDToken();
-  const lineProfile = await liff.getProfile().catch(() => null);
+  const lineProfile = await withTimeout(
+    () => liff.getProfile(),
+    8000,
+    "LINE 會員資料讀取逾時，請重新嘗試。",
+    "liff_profile",
+  ).catch(() => null);
   const r = await api("/v1/auth/line/verify", {
     method: "POST",
+    timeoutMs: 12000,
+    timeoutMessage: "會員確認逾時，尚未開始後續操作，請重新確認。",
     body: JSON.stringify({
       idToken,
       accessToken: liff.getAccessToken() || "",
@@ -298,7 +316,12 @@ async function ensureInviteFriendship(renderOnFail=true){
       if(renderOnFail)renderInviteFriendGate("目前的 LINE 環境無法確認好友狀態，請從 LINE 重新開啟此邀請。");
       return false;
     }
-    const friendship=await liff.getFriendship();
+    const friendship=await withTimeout(
+      () => liff.getFriendship(),
+      8000,
+      "好友狀態確認逾時，請重新嘗試。",
+      "liff_friendship",
+    );
     if(friendship?.friendFlag)return true;
     if(renderOnFail)renderInviteFriendGate();
     return false;
